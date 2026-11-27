@@ -3637,6 +3637,8 @@ func (e *ExpressionEmitter) emitExpression(handle ir.ExpressionHandle) (uint32, 
 		id, err = e.emitMath(kind)
 	case ir.ExprDerivative:
 		id, err = e.emitDerivative(kind)
+	case ir.ExprRelational:
+		id, err = e.emitRelational(kind)
 	case ir.ExprImageSample:
 		id, err = e.emitImageSample(kind)
 	case ir.ExprImageLoad:
@@ -7644,6 +7646,53 @@ func (e *ExpressionEmitter) emitDerivative(deriv ir.ExprDerivative) (uint32, err
 	}
 
 	return e.backend.builder.AddUnaryOp(opcode, resultType, exprID), nil
+}
+
+// emitRelational emits all, any, isNan and isInf. all/any of a scalar bool is the bool
+// itself (OpAll/OpAny take only vectors), as in Rust naga.
+func (e *ExpressionEmitter) emitRelational(rel ir.ExprRelational) (uint32, error) {
+	argID, err := e.emitExpression(rel.Argument)
+	if err != nil {
+		return 0, err
+	}
+	argType, err := ir.ResolveExpressionType(e.backend.module, e.function, rel.Argument)
+	if err != nil {
+		return 0, fmt.Errorf("relational argument type: %w", err)
+	}
+	inner := argType.Value
+	if argType.Handle != nil {
+		inner = e.backend.module.Types[*argType.Handle].Inner
+	}
+	vec, isVector := inner.(ir.VectorType)
+	boolScalar := ir.ScalarType{Kind: ir.ScalarBool, Width: 1}
+
+	var opcode OpCode
+	var result ir.TypeInner = boolScalar
+	switch rel.Fun {
+	case ir.RelationalAll, ir.RelationalAny:
+		if !isVector {
+			return argID, nil
+		}
+		opcode = OpAll
+		if rel.Fun == ir.RelationalAny {
+			opcode = OpAny
+		}
+	case ir.RelationalIsNan, ir.RelationalIsInf:
+		opcode = OpIsNan
+		if rel.Fun == ir.RelationalIsInf {
+			opcode = OpIsInf
+		}
+		if isVector {
+			result = ir.VectorType{Size: vec.Size, Scalar: boolScalar}
+		}
+	default:
+		return 0, fmt.Errorf("unsupported relational function: %v", rel.Fun)
+	}
+	resultType, err := e.backend.resolveTypeResolution(ir.TypeResolution{Value: result})
+	if err != nil {
+		return 0, err
+	}
+	return e.backend.builder.AddUnaryOp(opcode, resultType, argID), nil
 }
 
 // OpDot represents OpDot opcode (dot product).
