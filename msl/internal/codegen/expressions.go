@@ -978,6 +978,9 @@ func (w *Writer) needsParens(child ir.ExpressionHandle) bool {
 			}
 		}
 		return true
+	case ir.ExprSelect:
+		// A ternary binds weaker than every binary operator.
+		return true
 	case ir.ExprArrayLength:
 		// ArrayLength expands to "1 + ..." which contains a binary operator.
 		// Matches Rust naga: ArrayLength uses is_scoped wrapping.
